@@ -79,8 +79,10 @@ MoveitTwistController::on_configure( const rclcpp_lifecycle::State & /*previous_
       free_angle_ = 2;
 
     // create a node to initialize the IK solver
+    // The process's __node remap would rename it to the controller manager's name
     moveit_init_node_ = std::make_shared<rclcpp::Node>(
-        get_node()->get_name() + std::string( "_moveit_init" ), get_node()->get_namespace() );
+        get_node()->get_name() + std::string( "_moveit_init" ), get_node()->get_namespace(),
+        rclcpp::NodeOptions().use_global_arguments( false ) );
 
     if ( !ik_.init( get_node(), moveit_init_node_, params_.group_name, get_robot_description(),
                     params_.robot_descriptions_loading_timeout ) )

@@ -4,3 +4,4 @@ test_moveit_twist_controller:
     free_angle: ""
     group_name: "arm_group"
     reject_if_velocity_limits_violated: false
+    robot_descriptions_loading_timeout: 0.1
