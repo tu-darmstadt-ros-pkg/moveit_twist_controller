@@ -20,6 +20,9 @@ namespace moveit_twist_controller
 /// controller manager passes it as an override, which only a declared parameter sees.
 std::string semanticDescriptionParameter( const rclcpp_lifecycle::LifecycleNode::SharedPtr &node );
 
+/// One line naming every colliding link pair.
+std::string describeContacts( const collision_detection::CollisionResult::ContactMap &contacts );
+
 class InverseKinematics
 {
 public:
