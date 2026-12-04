@@ -13,6 +13,17 @@ std::string semanticDescriptionParameter( const rclcpp_lifecycle::LifecycleNode:
   return node->get_parameter( "robot_description_semantic" ).as_string();
 }
 
+std::string describeContacts( const collision_detection::CollisionResult::ContactMap &contacts )
+{
+  std::string text = "Self-collision between ";
+  std::string separator;
+  for ( const auto &[pair, _] : contacts ) {
+    text += separator + "'" + pair.first + "' and '" + pair.second + "'";
+    separator = ", ";
+  }
+  return text;
+}
+
 bool InverseKinematics::init( rclcpp_lifecycle::LifecycleNode::SharedPtr lifecycle_node,
                               rclcpp::Node::SharedPtr node, const std::string &group_name,
                               const std::string &robot_description,
@@ -20,27 +31,29 @@ bool InverseKinematics::init( rclcpp_lifecycle::LifecycleNode::SharedPtr lifecyc
 {
   node_ = node;                     // NOT SPINNING -> NO CALLBACKS BUT PARAMETERS SHOULD WORK
   lifecycle_node_ = lifecycle_node; // SPINNING -> CALLBACKS WORK
-  RCLCPP_DEBUG( node_->get_logger(), "Initializing inverse kinematics controller in namespace '%s'.",
+  RCLCPP_DEBUG( lifecycle_node_->get_logger(),
+                "Initializing inverse kinematics controller in namespace '%s'.",
                 node_->get_namespace() );
-  RCLCPP_DEBUG( node_->get_logger(), "Moveit Group name: %s", group_name.c_str() );
+  RCLCPP_DEBUG( lifecycle_node_->get_logger(), "Moveit Group name: %s", group_name.c_str() );
 
   if ( robot_description.empty() ) {
-    RCLCPP_ERROR( node_->get_logger(), "Robot description is empty." );
+    RCLCPP_ERROR( lifecycle_node_->get_logger(), "Robot description is empty." );
     return false;
   }
 
   // Get robot_description_semantic: first try parameter, then fall back to topic
   std::string robot_description_semantic = semanticDescriptionParameter( lifecycle_node_ );
   if ( !robot_description_semantic.empty() ) {
-    RCLCPP_INFO( node_->get_logger(), "Loaded robot_description_semantic from parameter." );
+    RCLCPP_INFO( lifecycle_node_->get_logger(),
+                 "Loaded robot_description_semantic from parameter." );
   } else {
-    RCLCPP_INFO( node_->get_logger(),
+    RCLCPP_INFO( lifecycle_node_->get_logger(),
                  "robot_description_semantic parameter not set, subscribing to topic." );
     robot_description_semantic =
         getParameterFromTopic( "robot_description_semantic", robot_descriptions_loading_timeout );
   }
   if ( robot_description_semantic.empty() ) {
-    RCLCPP_ERROR( node_->get_logger(), "Failed to get robot description semantic." );
+    RCLCPP_ERROR( lifecycle_node_->get_logger(), "Failed to get robot description semantic." );
     return false;
   }
   setKinematicParameters( group_name );
@@ -58,7 +71,7 @@ bool InverseKinematics::init( rclcpp_lifecycle::LifecycleNode::SharedPtr lifecyc
   // load joint model group
   joint_model_group_ = robot_state_->getJointModelGroup( group_name );
   if ( joint_model_group_ == nullptr ) {
-    RCLCPP_WARN_STREAM( node_->get_logger(),
+    RCLCPP_WARN_STREAM( lifecycle_node_->get_logger(),
                         "Joint model group '" << group_name << "' does not exist." );
     return false;
   }
@@ -71,12 +84,12 @@ bool InverseKinematics::init( rclcpp_lifecycle::LifecycleNode::SharedPtr lifecyc
   // Retrieve solver
   const kinematics::KinematicsBaseConstPtr &solver = joint_model_group_->getSolverInstance();
   if ( !solver ) {
-    RCLCPP_ERROR( node_->get_logger(),
+    RCLCPP_ERROR( lifecycle_node_->get_logger(),
                   "No IK solver loaded for group %s, cannot set group configuration via IK.",
                   joint_model_group_->getName().c_str() );
     return false;
   }
-  RCLCPP_DEBUG( node_->get_logger(), "IK solver: %s", typeid( *solver ).name() );
+  RCLCPP_DEBUG( lifecycle_node_->get_logger(), "IK solver: %s", typeid( *solver ).name() );
   tip_frame_ = solver->getTipFrame();
 
   // Debug output
@@ -89,7 +102,7 @@ bool InverseKinematics::init( rclcpp_lifecycle::LifecycleNode::SharedPtr lifecyc
   for ( unsigned int i = 0; i < arm_joint_names_.size(); i++ ) {
     debug << i << ": " << arm_joint_names_[i] << std::endl;
   }
-  RCLCPP_DEBUG( node_->get_logger(), debug.str().c_str() );
+  RCLCPP_DEBUG( lifecycle_node_->get_logger(), debug.str().c_str() );
 
   return true;
 }
@@ -99,7 +112,7 @@ bool InverseKinematics::calcInvKin( const Eigen::Affine3d &pose, const std::vect
 {
   if ( seed.size() != arm_joint_names_.size() ) {
     RCLCPP_INFO(
-        node_->get_logger(),
+        lifecycle_node_->get_logger(),
         "[InverseKinematics::calcInvKin] Seed size (%lu) does not match number of joints (%lu)",
         seed.size(), arm_joint_names_.size() );
     return false;
@@ -110,7 +123,7 @@ bool InverseKinematics::calcInvKin( const Eigen::Affine3d &pose, const std::vect
   solution.resize( arm_joint_names_.size() );
   if ( !joint_model_group_->getSolverInstance()->searchPositionIK( pose_msg, seed, 0.01, solution,
                                                                    error_code ) ) {
-    RCLCPP_DEBUG_STREAM( node_->get_logger(),
+    RCLCPP_DEBUG_STREAM( lifecycle_node_->get_logger(),
                          "Computing IK from "
                              << joint_model_group_->getSolverInstance()->getBaseFrame() << " to "
                              << joint_model_group_->getSolverInstance()->getTipFrame()
@@ -127,7 +140,7 @@ Eigen::Affine3d InverseKinematics::getEndEffectorPose( const std::vector<double>
   std::vector<geometry_msgs::msg::Pose> poses;
   if ( !joint_model_group_->getSolverInstance()->getPositionFK(
            joint_model_group_->getSolverInstance()->getTipFrames(), joint_positions, poses ) ) {
-    RCLCPP_ERROR_STREAM( node_->get_logger(), "Computing FK failed." );
+    RCLCPP_ERROR_STREAM( lifecycle_node_->get_logger(), "Computing FK failed." );
     return Eigen::Affine3d::Identity();
   }
   Eigen::Affine3d pose;
@@ -150,11 +163,8 @@ bool InverseKinematics::isCollisionFree(
 
   if ( res.collision ) {
     contact_map = res.contacts;
-    for ( auto it = contact_map.begin(); it != contact_map.end(); ++it ) {
-      RCLCPP_WARN_STREAM_THROTTLE( node_->get_logger(), *node_->get_clock(), 2000,
-                                   "Detected collision between '" << it->first.first << "' and '"
-                                                                  << it->first.second << "'." );
-    }
+    RCLCPP_WARN_STREAM_THROTTLE( lifecycle_node_->get_logger(), *lifecycle_node_->get_clock(), 2000,
+                                 describeContacts( contact_map ) );
   }
 
   return !res.collision;
@@ -207,7 +217,7 @@ std::string InverseKinematics::getParameterFromTopic( const std::string &topic,
   qos.transient_local();
   auto subscription = lifecycle_node_->create_subscription<std_msgs::msg::String>(
       topic, qos, [this, topic, &param]( const std_msgs::msg::String::SharedPtr msg ) {
-        RCLCPP_INFO( node_->get_logger(), "Received Param msg on topic %s", topic.c_str() );
+        RCLCPP_INFO( lifecycle_node_->get_logger(), "Received Param msg on topic %s", topic.c_str() );
         param = msg->data;
       } );
   // wait for the message to be received
@@ -219,7 +229,7 @@ std::string InverseKinematics::getParameterFromTopic( const std::string &topic,
     rate.sleep();
     attempt++;
     if ( attempt % 3 == 0 )
-      RCLCPP_INFO( node_->get_logger(), "Waiting for param on topic %s. Attempt %d of %d",
+      RCLCPP_INFO( lifecycle_node_->get_logger(), "Waiting for param on topic %s. Attempt %d of %d",
                    topic.c_str(), attempt, max_attempts );
   }
   return param;
